@@ -1,4 +1,3 @@
-version: '3.8'
 
 services:
   db:
@@ -12,7 +11,7 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-trendgen_db}
     ports:
       # Пробрасываем на нестандартный порт 5437, чтобы не сломать другие проекты
-      - "5437:5432"
+      - "127.0.0.1:5437:5432"
     volumes:
       - trendgen_db_data:/var/lib/postgresql/data
 
@@ -22,7 +21,7 @@ services:
     restart: always
     ports:
       # Пробрасываем на нестандартный порт 6387
-      - "6387:6379"
+      - "127.0.0.1:6387:6379"
     volumes:
       - trendgen_redis_data:/data
 
