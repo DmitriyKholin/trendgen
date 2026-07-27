@@ -1,0 +1,107 @@
+# ============================================================
+#  TRENDGEN — .gitignore (корень монорепо)
+# ============================================================
+
+# ---------- СЕКРЕТЫ (НИКОГДА не коммитить!) ----------
+.env
+.env.*
+!.env.example
+*.env
+frontend/.env.local
+frontend/.env*.local
+backend/.env
+backend/.env.*
+
+# SSH / приватные ключи (в корне лежат 3991, 3991.pub)
+3991
+3991.pub
+*.pem
+*.key
+id_rsa
+id_ed25519
+*.pub
+
+# ---------- Python ----------
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+venv/
+.venv/
+env/
+ENV/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# ---------- Node / Next.js ----------
+node_modules/
+.next/
+out/
+build/
+dist/
+*.tsbuildinfo
+next-env.d.ts
+.turbo/
+.vercel/
+
+# ---------- Пользовательский контент / медиа ----------
+backend/uploads/
+!backend/uploads/.gitkeep
+uploads/
+media/
+tmp/
+temp/
+
+# ---------- Логи ----------
+logs/
+*.log
+backend/logs/
+backend/logs/api.out
+
+# ---------- Браузерные профили (Trend Browser) ----------
+browser-profiles/
+.playwright/
+playwright/.cache/
+
+# ---------- Бэкапы и временные патчи (мусор) ----------
+*.bak
+*.bak2
+*.bak[0-9]
+*.old
+*.orig
+*.tmp
+patch_*.py
+patch_*.js
+fix_*.py
+fix_*.js
+
+# случайно созданные файлы в backend/
+backend/frontend@0.1.0
+backend/next
+
+# ---------- Дампы структуры ----------
+structure.txt
+**/structure.txt
+
+# ---------- IDE / OS ----------
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.swp
+*~
+
+# ---------- Docker (volume-данные, если появятся) ----------
+pgdata/
+redis-data/
+docker-data/
+
+# ---------- Trend Browser (профиль/кэш Chromium) ----------
+browser/
+browser/config/
+!browser/.gitkeep
