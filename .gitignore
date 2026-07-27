@@ -108,3 +108,4 @@ browser/config/
 # .env.example — шаблон БЕЗ секретов, его НУЖНО коммитить
 !.env.example
 !backend/.env.example
+*.backup-*
