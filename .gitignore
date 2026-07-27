@@ -105,3 +105,6 @@ docker-data/
 browser/
 browser/config/
 !browser/.gitkeep
+# .env.example — шаблон БЕЗ секретов, его НУЖНО коммитить
+!.env.example
+!backend/.env.example
