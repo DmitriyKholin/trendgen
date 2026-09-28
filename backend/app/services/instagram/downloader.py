@@ -6,22 +6,32 @@ from typing import Any, Dict, Optional
 
 logger = logging.getLogger(__name__)
 
+# =============================================================================
+#  ВАЖНО: RapidAPI используется ИСКЛЮЧИТЕЛЬНО для получения прямой ссылки
+#  на видео-файл (скачивание). НИКАКИХ метрик отсюда мы НЕ берём.
+#  Метрики (views/likes/comments/подписчики) берутся из RSS и официальных
+#  API (Meta Graph API, YouTube Data API) — см. services/providers/*.
+# =============================================================================
+
+
 def extract_ig_shortcode(url: str) -> str:
     # Добавили 'reels' во множественном числе
     match = re.search(r"(?:p|reel|reels|tv)/([^/?#&]+)", url)
     if match:
         return match.group(1)
-    
+
     # Резервный вариант: если это уже просто шорткод без домена
     clean_url = url.strip("/")
-    if "/" not in clean_url and len(clean_url) == 11: # Обычно шорткоды IG состоят из 11 символов
+    if "/" not in clean_url and len(clean_url) == 11:  # Обычно шорткоды IG состоят из 11 символов
         return clean_url
-        
+
     return clean_url
+
 
 def extract_yt_id(url: str) -> str:
     match = re.search(r"(?:v=|youtu\.be/|shorts/)([a-zA-Z0-9_-]{11})", url)
     return match.group(1) if match else url
+
 
 async def fetch_from_rapidapi(endpoint: str, querystring: dict) -> Dict[str, Any]:
     api_key = os.getenv("RAPIDAPI_IG_DOWNLOADER_KEY")
@@ -42,11 +52,13 @@ async def fetch_from_rapidapi(endpoint: str, querystring: dict) -> Dict[str, Any
         response.raise_for_status()
         return response.json()
 
+
 def is_audio_url(url: str) -> bool:
     """Проверяет, не является ли ссылка чисто звуковой"""
     url_lower = str(url).lower()
     audio_keywords = [".mp3", ".m4a", ".aac", ".ogg", ".wav", "audio_only", "music_url", "bytestream"]
     return any(keyword in url_lower for keyword in audio_keywords)
+
 
 def find_video_url_in_json(data: Any) -> Optional[str]:
     """Умный рекурсивный поиск ПРЯМОЙ ссылки на ВИДЕО (с фильтрацией аудиозаписей)"""
@@ -54,7 +66,6 @@ def find_video_url_in_json(data: Any) -> Optional[str]:
         # 1. Instagram: ищем массив video_versions и берем самое высокое качество
         if "video_versions" in data and isinstance(data["video_versions"], list) and len(data["video_versions"]) > 0:
             versions = data["video_versions"]
-            # Сортируем по ширине кадра (height/width), берем максимальное
             best_version = max(versions, key=lambda x: x.get("width", 0) if isinstance(x, dict) else 0)
             if isinstance(best_version, dict) and "url" in best_version and not is_audio_url(best_version["url"]):
                 return best_version["url"]
@@ -86,73 +97,58 @@ def find_video_url_in_json(data: Any) -> Optional[str]:
 
     return None
 
-def extract_metrics_from_json(data: Any) -> Dict[str, int]:
-    """Универсальный парсер метрик (views, likes, comments, etc.)"""
-    metrics = {"views": 0, "likes": 0, "comments": 0, "shares": 0, "saves": 0}
-    
-    def _search_dict(d: dict):
-        for k, v in d.items():
-            if isinstance(v, dict):
-                _search_dict(v)
-            elif isinstance(v, list):
-                for item in v:
-                    if isinstance(item, dict):
-                        _search_dict(item)
-            elif isinstance(v, (int, float, str)):
-                k_lower = k.lower()
-                try:
-                    val = int(v)
-                    if "play" in k_lower or "view" in k_lower:
-                        metrics["views"] = max(metrics["views"], val)
-                    elif "like" in k_lower or "digg" in k_lower:
-                        metrics["likes"] = max(metrics["likes"], val)
-                    elif "comment" in k_lower:
-                        metrics["comments"] = max(metrics["comments"], val)
-                    elif "share" in k_lower:
-                        metrics["shares"] = max(metrics["shares"], val)
-                    elif "save" in k_lower or "collect" in k_lower:
-                        metrics["saves"] = max(metrics["saves"], val)
-                except (ValueError, TypeError):
-                    pass
-    
-    if isinstance(data, dict):
-        _search_dict(data)
-        
-    return metrics
 
 async def get_universal_video_details(url: str, platform: str) -> Dict[str, Any]:
-    """Определяет платформу и делает запрос к RapidAPI"""
+    """
+    Определяет платформу и делает ОДИН запрос к RapidAPI ТОЛЬКО ради
+    прямой ссылки на видео-файл (для последующего скачивания).
+
+    Возвращает:
+        {
+            "raw_data":   <сырой JSON RapidAPI, может пригодиться для отладки>,
+            "direct_url": <прямая ссылка на .mp4 или None>,
+        }
+
+    ⚠️ Метрики отсюда СПЕЦИАЛЬНО не извлекаются и не возвращаются —
+       для метрик есть RSS/официальные API.
+    """
     platform = platform.lower()
-    raw_data = {}
+    raw_data: Dict[str, Any] = {}
     direct_url = None
 
     try:
         if platform == "instagram":
             shortcode = extract_ig_shortcode(url)
-            raw_data = await fetch_from_rapidapi("/instagram/v3/media/post/details", {"renderableFormats": "720p,highres", "shortcode": shortcode})
-        
+            raw_data = await fetch_from_rapidapi(
+                "/instagram/v3/media/post/details",
+                {"renderableFormats": "720p,highres", "shortcode": shortcode},
+            )
+
         elif platform == "youtube":
             yt_id = extract_yt_id(url)
-            raw_data = await fetch_from_rapidapi("/youtube/v3/video/details", {"videoId": yt_id})
-        
+            raw_data = await fetch_from_rapidapi(
+                "/youtube/v3/video/details", {"videoId": yt_id}
+            )
+
         elif platform == "tiktok":
-            raw_data = await fetch_from_rapidapi("/tiktok/v3/post/details", {"url": url})
-        
+            raw_data = await fetch_from_rapidapi(
+                "/tiktok/v3/post/details", {"url": url}
+            )
+
         else:
             raise ValueError(f"Платформа {platform} пока не поддерживается API.")
 
         direct_url = find_video_url_in_json(raw_data)
-        metrics = extract_metrics_from_json(raw_data)
 
     except Exception as e:
-        logger.error(f"Ошибка RapidAPI для {platform}: {e}")
-        raise ValueError(f"Не удалось получить данные {platform} через API: {str(e)}")
+        logger.error(f"Ошибка RapidAPI (download) для {platform}: {e}")
+        raise ValueError(f"Не удалось получить ссылку на видео {platform} через API: {str(e)}")
 
     return {
         "raw_data": raw_data,
         "direct_url": direct_url,
-        "metrics": metrics
     }
+
 
 async def get_instagram_video_details(url: str) -> Dict[str, Any]:
     res = await get_universal_video_details(url, "instagram")

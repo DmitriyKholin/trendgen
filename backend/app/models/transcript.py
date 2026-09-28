@@ -8,7 +8,7 @@ class Transcript(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     trend_item_id = Column(Integer, ForeignKey("trend_items.id", ondelete="CASCADE"), nullable=False, index=True)
-    media_asset_id = Column(Integer, ForeignKey("media_assets.id", ondelete="CASCADE"), nullable=False, index=True)
+    media_asset_id = Column(Integer, ForeignKey("media_assets.id", ondelete="CASCADE"), nullable=True, index=True)
     
     language = Column(String(50), nullable=True)
     text = Column(Text, nullable=False)

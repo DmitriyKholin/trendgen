@@ -8,12 +8,12 @@ import { apiClient } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { getWorkspaceId } from "@/lib/workspace";
-import { 
-  TrendCard, 
-  TrendListItem, 
-  PLATFORMS, 
-  STATUSES, 
-  STATUS_LABELS 
+import {
+  TrendCard,
+  TrendListItem,
+  PLATFORMS,
+  STATUSES,
+  STATUS_LABELS,
 } from "./trend-card";
 
 type TrendListResponse = {
@@ -33,6 +33,7 @@ type FiltersState = {
   date_to: string;
   sort_by: string;
   sort_order: string;
+  source_mode: string; // "" | "auto" | "manual"
 };
 
 const emptyFilters: FiltersState = {
@@ -45,7 +46,15 @@ const emptyFilters: FiltersState = {
   date_to: "",
   sort_by: "created_at",
   sort_order: "desc",
+  source_mode: "",
 };
+
+// Тумблер источника ленты
+const SOURCE_MODES = [
+  { key: "", label: "Все" },
+  { key: "auto", label: "🤖 AI выбрал" },
+  { key: "manual", label: "Вручную" },
+] as const;
 
 export function TrendsRadar() {
   const [draft, setDraft] = useState<FiltersState>(emptyFilters);
@@ -61,6 +70,7 @@ export function TrendsRadar() {
       sort_order: applied.sort_order || "desc",
     };
     if (applied.platform) p.platform = applied.platform;
+    if (applied.source_mode) p.source_mode = applied.source_mode;
     if (applied.topic.trim()) p.topic = applied.topic.trim();
     if (applied.status) p.status = applied.status;
     if (applied.score_min !== "") p.score_min = Number(applied.score_min);
@@ -90,6 +100,12 @@ export function TrendsRadar() {
     setApplied(emptyFilters);
   };
 
+  // Тумблер применяется мгновенно (и в draft, и в applied)
+  const setSourceMode = (mode: string) => {
+    setDraft((d) => ({ ...d, source_mode: mode }));
+    setApplied((a) => ({ ...a, source_mode: mode }));
+  };
+
   const items = data?.items ?? [];
   const total = data?.total ?? 0;
 
@@ -108,15 +124,49 @@ export function TrendsRadar() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button type="button" variant="outline" size="sm" onClick={() => setShowFilters((v) => !v)}>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setShowFilters((v) => !v)}
+          >
             <Filter className="h-4 w-4 mr-1.5" />
             {showFilters ? "Скрыть фильтры" : "Фильтры"}
           </Button>
-          <Button type="button" variant="outline" size="sm" onClick={() => refetch()} disabled={isFetching}>
-            <RefreshCw className={`h-4 w-4 mr-1.5 ${isFetching ? "animate-spin" : ""}`} />
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => refetch()}
+            disabled={isFetching}
+          >
+            <RefreshCw
+              className={`h-4 w-4 mr-1.5 ${isFetching ? "animate-spin" : ""}`}
+            />
             Обновить
           </Button>
         </div>
+      </div>
+
+      {/* Тумблер источника: Все / 🤖 AI выбрал / Вручную (применяется сразу) */}
+      <div className="inline-flex rounded-lg border bg-card p-1 shadow-sm">
+        {SOURCE_MODES.map((opt) => {
+          const active = applied.source_mode === opt.key;
+          return (
+            <button
+              key={opt.key || "all"}
+              type="button"
+              onClick={() => setSourceMode(opt.key)}
+              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
+                active
+                  ? "bg-primary text-primary-foreground"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              {opt.label}
+            </button>
+          );
+        })}
       </div>
 
       {showFilters && (
@@ -124,36 +174,66 @@ export function TrendsRadar() {
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <label className="text-xs space-y-1 block">
               <span className="text-muted-foreground">Платформа</span>
-              <select value={draft.platform} onChange={(e) => setDraft({ ...draft, platform: e.target.value })} className="flex h-9 w-full rounded-lg border border-input bg-transparent px-3 py-1 text-sm">
+              <select
+                value={draft.platform}
+                onChange={(e) => setDraft({ ...draft, platform: e.target.value })}
+                className="flex h-9 w-full rounded-lg border border-input bg-transparent px-3 py-1 text-sm"
+              >
                 <option value="">Все</option>
-                {PLATFORMS.map((p) => <option key={p} value={p}>{p}</option>)}
+                {PLATFORMS.map((p) => (
+                  <option key={p} value={p}>
+                    {p}
+                  </option>
+                ))}
               </select>
             </label>
 
             <label className="text-xs space-y-1 block">
               <span className="text-muted-foreground">Тема</span>
-              <Input placeholder="Например: маркетинг" value={draft.topic} onChange={(e) => setDraft({ ...draft, topic: e.target.value })} />
+              <Input
+                placeholder="Например: маркетинг"
+                value={draft.topic}
+                onChange={(e) => setDraft({ ...draft, topic: e.target.value })}
+              />
             </label>
 
             <label className="text-xs space-y-1 block">
               <span className="text-muted-foreground">Статус</span>
-              <select value={draft.status} onChange={(e) => setDraft({ ...draft, status: e.target.value })} className="flex h-9 w-full rounded-lg border border-input bg-transparent px-3 py-1 text-sm">
+              <select
+                value={draft.status}
+                onChange={(e) => setDraft({ ...draft, status: e.target.value })}
+                className="flex h-9 w-full rounded-lg border border-input bg-transparent px-3 py-1 text-sm"
+              >
                 <option value="">Все</option>
-                {STATUSES.map((s) => <option key={s} value={s}>{STATUS_LABELS[s] || s}</option>)}
+                {STATUSES.map((s) => (
+                  <option key={s} value={s}>
+                    {STATUS_LABELS[s] || s}
+                  </option>
+                ))}
               </select>
             </label>
 
             <label className="text-xs space-y-1 block">
               <span className="text-muted-foreground">Сортировка</span>
               <div className="flex gap-2">
-                <select value={draft.sort_by} onChange={(e) => setDraft({ ...draft, sort_by: e.target.value })} className="flex h-9 w-full rounded-lg border border-input bg-transparent px-2 py-1 text-sm">
+                <select
+                  value={draft.sort_by}
+                  onChange={(e) => setDraft({ ...draft, sort_by: e.target.value })}
+                  className="flex h-9 w-full rounded-lg border border-input bg-transparent px-2 py-1 text-sm"
+                >
                   <option value="created_at">Дата добавления</option>
                   <option value="published_at">Дата публикации</option>
                   <option value="trend_score">Trend Score</option>
                   <option value="views">Просмотры</option>
                   <option value="likes">Лайки</option>
                 </select>
-                <select value={draft.sort_order} onChange={(e) => setDraft({ ...draft, sort_order: e.target.value })} className="flex h-9 w-16 rounded-lg border border-input bg-transparent px-2 py-1 text-sm">
+                <select
+                  value={draft.sort_order}
+                  onChange={(e) =>
+                    setDraft({ ...draft, sort_order: e.target.value })
+                  }
+                  className="flex h-9 w-16 rounded-lg border border-input bg-transparent px-2 py-1 text-sm"
+                >
                   <option value="desc">↓</option>
                   <option value="asc">↑</option>
                 </select>
@@ -162,8 +242,17 @@ export function TrendsRadar() {
           </div>
 
           <div className="flex flex-wrap gap-2 pt-1">
-            <Button type="button" size="sm" onClick={applyFilters}>Применить</Button>
-            <Button type="button" size="sm" variant="outline" onClick={resetFilters}>Сбросить</Button>
+            <Button type="button" size="sm" onClick={applyFilters}>
+              Применить
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={resetFilters}
+            >
+              Сбросить
+            </Button>
           </div>
         </div>
       )}
@@ -188,7 +277,9 @@ export function TrendsRadar() {
 
       {!isLoading && items.length > 0 && (
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          {items.map((t) => <TrendCard key={t.id} t={t} />)}
+          {items.map((t) => (
+            <TrendCard key={t.id} t={t} />
+          ))}
         </div>
       )}
     </div>

@@ -1,5 +1,5 @@
 from datetime import date, datetime
-from typing import List, Optional
+from typing import Any, List, Optional
 
 from pydantic import BaseModel, Field
 
@@ -16,6 +16,8 @@ class ContentPlanItemBase(BaseModel):
     published_url: Optional[str] = Field(default=None, max_length=2048)
     published_at: Optional[datetime] = None
     generated_script_id: Optional[int] = None
+    # --- Фаза 4: доп. настройки постинга (privacy/tags/hashtags/…) ---
+    publish_extra: Optional[dict[str, Any]] = None
 
 
 class ContentPlanItemCreate(ContentPlanItemBase):
@@ -32,6 +34,7 @@ class ContentPlanItemUpdate(BaseModel):
     published_url: Optional[str] = Field(default=None, max_length=2048)
     published_at: Optional[datetime] = None
     generated_script_id: Optional[int] = None
+    publish_extra: Optional[dict[str, Any]] = None
 
 
 class ContentPlanItemStatusUpdate(BaseModel):
@@ -47,9 +50,36 @@ class ContentPlanItemFromScriptRequest(BaseModel):
     status: ContentPlanStatus = ContentPlanStatus.selected
 
 
+class SchedulePublishRequest(BaseModel):
+    """Ф10.1 / Фаза 4: поставить пункт контент-плана в очередь на автопубликацию.
+
+    Ф6 (мультиплатформа): опциональный `platform`. Если передан — планируем
+    в ЭТУ платформу (пункт «переезжает»: item.platform обновляется, таргет
+    валидируется под неё). Если не передан — берётся текущий item.platform
+    (обратная совместимость со старым фронтом и автопостингом).
+    """
+    scheduled_at: datetime
+    publish_target_id: int = Field(..., gt=0)
+    platform: Optional[str] = Field(default=None, max_length=50)
+    media_asset_id: Optional[int] = Field(default=None, gt=0)
+    # доп. настройки постинга под платформу (privacy_status/tags/hashtags/share_to_feed/is_short…)
+    publish_extra: Optional[dict[str, Any]] = None
+
+
+class CancelScheduleRequest(BaseModel):
+    """Отмена запланированной публикации (возврат в рабочий статус)."""
+    to_status: ContentPlanStatus = ContentPlanStatus.ready_to_publish
+
+
 class ContentPlanItemResponse(ContentPlanItemBase):
     id: int
     workspace_id: int
+    # --- Фаза 4: поля автопостинга в ответе (фронт их читает) ---
+    scheduled_at: Optional[datetime] = None
+    publish_target_id: Optional[int] = None
+    media_asset_id: Optional[int] = None
+    publish_job_id: Optional[int] = None
+    publish_error: Optional[str] = None
     created_at: datetime
     updated_at: datetime
 

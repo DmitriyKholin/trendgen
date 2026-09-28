@@ -24,9 +24,23 @@ from app.schemas.source import (
     SourceScheduleResponse,
     SOURCE_TYPES,
     SOURCE_STATUSES,
+    SourceVideoItem,
+    SourceVideoListResponse,
 )
-from app.crud import crud_source
+from app.crud import crud_source, crud_trend_item
 from app.api.auth import get_current_user
+from app.schemas.source import (
+    # ... существующие ...
+    TelegramLinkSessionRequest,
+    TelegramLinkSessionResponse,
+    TelegramFetchResponse,
+    TelegramPostToScriptRequest,
+    TelegramPostToScriptResponse,
+    TelegramImportPostRequest,
+    TelegramImportPostResponse,
+)
+from app.services import telegram_service, source_sync
+from app.services.quota import QuotaError
 
 router = APIRouter()
 
@@ -327,3 +341,191 @@ async def delete_source_schedule(
 
     await crud_source.delete_source_schedule(db, schedule)
     return None
+
+@router.get("/{source_id}/videos", response_model=SourceVideoListResponse)
+async def list_source_videos(
+    source_id: int,
+    sort_by: str = Query("published_at"),
+    sort_order: str = Query("desc"),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    db: AsyncSession = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    """Ролики, подтянутые из источника (превью + метрики для карточек)."""
+    source = await _get_source_or_404(db, source_id)
+    await _ensure_workspace_access(db, source.workspace_id, current_user.id)
+
+    items, total = await crud_trend_item.list_trend_items_by_source(
+        db,
+        source_id=source_id,
+        sort_by=sort_by,
+        sort_order=sort_order,
+        limit=limit,
+        offset=offset,
+    )
+    return SourceVideoListResponse(
+        items=[SourceVideoItem.model_validate(t) for t in items],
+        total=total,
+        limit=limit,
+        offset=offset,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Telegram
+# ---------------------------------------------------------------------------
+def _ensure_telegram(source) -> None:
+    if source.source_type != "telegram_channel":
+        raise HTTPException(
+            status_code=400,
+            detail=f"Источник не telegram_channel (тип: {source.source_type})",
+        )
+
+
+@router.post(
+    "/{source_id}/telegram/link-session",
+    response_model=TelegramLinkSessionResponse,
+)
+async def telegram_link_session(
+    source_id: int,
+    payload: TelegramLinkSessionRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    source = await _get_source_or_404(db, source_id)
+    await _ensure_workspace_access(db, source.workspace_id, current_user.id)
+    _ensure_telegram(source)
+
+    await telegram_service.link_session(db, source, payload.session_string)
+    return TelegramLinkSessionResponse()
+
+
+@router.post(
+    "/{source_id}/telegram/fetch",
+    response_model=TelegramFetchResponse,
+)
+async def telegram_fetch(
+    source_id: int,
+    limit: int = Query(20, ge=1, le=100),
+    query: Optional[str] = Query(None, description="Переопределить канал (по умолчанию из source)"),
+    db: AsyncSession = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    source = await _get_source_or_404(db, source_id)
+    await _ensure_workspace_access(db, source.workspace_id, current_user.id)
+    _ensure_telegram(source)
+
+    # query по умолчанию берём из настроек источника (url/username/handle)
+    effective_query = query or source.query or source.url
+    if not effective_query:
+        raise HTTPException(status_code=400, detail="Не указан канал (query) и его нет в источнике")
+
+    try:
+        profile, items = await telegram_service.fetch_profile_and_items(
+            source, effective_query, limit=limit
+        )
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Ошибка парсинга Telegram: {e}")
+
+    return TelegramFetchResponse(profile=profile, items_count=len(items), items=items)
+
+
+@router.post(
+    "/{source_id}/telegram/post-to-script",
+    response_model=TelegramPostToScriptResponse,
+)
+async def telegram_post_to_script(
+    source_id: int,
+    payload: TelegramPostToScriptRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    source = await _get_source_or_404(db, source_id)
+    await _ensure_workspace_access(db, source.workspace_id, current_user.id)
+    _ensure_telegram(source)
+
+    try:
+        item = await telegram_service.post_to_script(source, payload.url)
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Ошибка получения поста: {e}")
+
+    return TelegramPostToScriptResponse(item=item)
+
+@router.post(
+    "/{source_id}/telegram/import-post",
+    response_model=TelegramImportPostResponse,
+)
+async def telegram_import_post(
+    source_id: int,
+    payload: TelegramImportPostRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    """Импорт Telegram-поста как тренд (TrendItem + Transcript с текстом поста)."""
+    source = await _get_source_or_404(db, source_id)
+    await _ensure_workspace_access(db, source.workspace_id, current_user.id)
+    _ensure_telegram(source)
+
+    try:
+        trend, already_existed = await telegram_service.import_post_as_trend(
+            db, source, payload.url
+        )
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Ошибка импорта поста: {e}")
+
+    return TelegramImportPostResponse(
+        trend_item_id=trend.id,
+        url=trend.url,
+        already_existed=already_existed,
+        message="Пост уже был импортирован ранее" if already_existed else "Пост импортирован",
+    )
+
+
+@router.post("/{source_id}/sync")
+async def sync_source_endpoint(
+    source_id: int,
+    limit: int = Query(20, ge=1, le=100),
+    background: bool = Query(
+        False,
+        description="True — поставить синк в очередь (не ждать результат)",
+    ),
+    db: AsyncSession = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    """Синхронизировать источник: подтянуть свежие ролики в Тренд-радар.
+
+    Дедуп по url: новые -> created, существующие -> обновление метрик/score.
+    • background=False (по умолчанию) — синхронно, вернёт created/updated/total.
+    • background=True — поставит задачу в очередь Taskiq, вернёт task_id.
+    """
+    source = await _get_source_or_404(db, source_id)
+    await _ensure_workspace_access(db, source.workspace_id, current_user.id)
+
+    if background:
+        # Ленивый импорт, чтобы не тащить воркер в API на уровне модуля
+        from app.core.worker import sync_source_items_task
+        task = await sync_source_items_task.kiq(source.id, limit)
+        return {
+            "source_id": source.id,
+            "status": "queued",
+            "task_id": task.task_id,
+            "message": "Синхронизация поставлена в очередь",
+        }
+
+    try:
+        result = await source_sync.sync_source(db, source, limit=limit)
+    except QuotaError as e:
+        raise HTTPException(status_code=429, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Ошибка синхронизации источника: {e}")
+
+    return {
+        "source_id": source.id,
+        "status": source.status,
+        "created": result["created"],
+        "updated": result["updated"],
+        "total": result["total"],
+    }

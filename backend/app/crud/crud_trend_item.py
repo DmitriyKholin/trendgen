@@ -148,6 +148,9 @@ async def list_trend_items(
     platform: Optional[str] = None,
     topic: Optional[str] = None,
     status: Optional[str] = None,
+    source_type: Optional[str] = None,
+    exclude_source_type: Optional[str] = None,
+    auto_selected: Optional[bool] = None,
     score_min: Optional[float] = None,
     score_max: Optional[float] = None,
     date_from: Optional[datetime] = None,
@@ -168,6 +171,15 @@ async def list_trend_items(
 
     if status:
         filters.append(TrendItem.status == status)
+
+    if source_type:
+        filters.append(TrendItem.source_type == source_type)
+
+    if exclude_source_type:
+        filters.append(TrendItem.source_type != exclude_source_type)
+
+    if auto_selected is not None:
+        filters.append(TrendItem.auto_selected.is_(auto_selected))
 
     if score_min is not None:
         filters.append(TrendItem.trend_score >= score_min)
@@ -232,8 +244,12 @@ async def list_trend_items(
     return items, total
 
 
-def trend_to_list_item(trend: TrendItem) -> dict:
-    """Собрать dict для TrendItemListItem из ORM + relations."""
+def trend_to_list_item(trend: TrendItem, creator_baseline: float | None = None) -> dict:
+    """Собрать dict для TrendItemListItem из ORM + relations.
+
+    creator_baseline — avg_views автора (CreatorStats). Если задан и > 0 —
+    считаем множитель views/baseline. Если None — поля остаются None.
+    """
     transcripts = trend.transcripts or []
     analyses = trend.viral_analyses or []
     scripts = trend.generated_scripts or []
@@ -250,22 +266,73 @@ def trend_to_list_item(trend: TrendItem) -> dict:
         hook = latest.hook
         topic = latest.topic
 
+    views = trend.views or 0
+    multiplier = None
+    if creator_baseline and creator_baseline > 0 and views > 0:
+        multiplier = round(views / creator_baseline, 1)
+
     return {
         "id": trend.id,
         "workspace_id": trend.workspace_id,
         "platform": trend.platform,
+        "source_type": trend.source_type,
+        "auto_selected": trend.auto_selected,
+        "auto_pipeline_status": trend.auto_pipeline_status,
         "url": trend.url,
         "author_username": trend.author_username,
-        "views": trend.views or 0,
+        "views": views,
         "likes": trend.likes or 0,
         "comments": trend.comments or 0,
         "published_at": trend.published_at,
         "created_at": trend.created_at,
         "trend_score": trend.trend_score or 0.0,
+        "trend_score_breakdown": trend.score_breakdown,
         "status": trend.status,
         "hook": hook,
         "topic": topic,
         "has_transcript": has_transcript,
         "has_analysis": has_analysis,
         "has_scripts": has_scripts,
+        "creator_avg_views": creator_baseline,
+        "views_vs_creator_baseline": multiplier,
     }
+
+async def list_trend_items_by_source(
+    db: AsyncSession,
+    *,
+    source_id: int,
+    sort_by: str = "published_at",
+    sort_order: str = "desc",
+    limit: int = 50,
+    offset: int = 0,
+) -> tuple[list[TrendItem], int]:
+    """Ролики, подтянутые из конкретного источника (для карточек источников)."""
+    filters = [TrendItem.source_id == source_id]
+
+    count_q = select(func.count()).select_from(TrendItem).where(and_(*filters))
+    total = int((await db.execute(count_q)).scalar_one())
+
+    sort_map = {
+        "created_at": TrendItem.created_at,
+        "published_at": TrendItem.published_at,
+        "trend_score": TrendItem.trend_score,
+        "views": TrendItem.views,
+        "likes": TrendItem.likes,
+    }
+    sort_col = sort_map.get(sort_by, TrendItem.published_at)
+
+    if sort_order.lower() == "asc":
+        order_expr = sort_col.asc().nulls_last()
+    else:
+        order_expr = sort_col.desc().nulls_last()
+
+    q = (
+        select(TrendItem)
+        .where(and_(*filters))
+        .order_by(order_expr)
+        .limit(min(max(limit, 1), 200))
+        .offset(max(offset, 0))
+    )
+    result = await db.execute(q)
+    items = list(result.scalars().all())
+    return items, total

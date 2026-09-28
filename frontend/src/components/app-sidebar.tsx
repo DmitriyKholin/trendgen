@@ -12,11 +12,14 @@ import {
   Globe,
   PlaySquare,
   TrendingUp,
+  Radar,
   FileText,
   Calendar,
   Briefcase,
   Camera,
-  MonitorPlay, // <-- Добавили иконку YouTube
+  Hash,
+  MonitorPlay,
+  Clapperboard, // <-- Добавили иконку YouTube
 } from "lucide-react"
 
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
@@ -48,10 +51,13 @@ const navItems = [
   // { title: "Trend Browser", url: "/trend-browser", icon: Globe },
   { title: "Анализатор Reels", url: "/analyzer", icon: PlaySquare },
   { title: "Тренд-радар", url: "/trends", icon: TrendingUp },
+  { title: "Источники", url: "/sources", icon: Radar },
   { title: "Сценарии", url: "/scripts", icon: FileText },
+  { title: "Видеофабрика", url: "/video", icon: Clapperboard },
   { title: "Контент-план", url: "/content-plan", icon: Calendar },
   { title: "Бренд-профиль", url: "/brand", icon: Briefcase },
   { title: "Instagram аккаунт", url: "/instagram", icon: Camera },
+  { title: "Поиск по хэштегам", url: "/hashtag-search", icon: Hash },
   { title: "YouTube аккаунт", url: "/youtube", icon: MonitorPlay }, // <-- Добавили YouTube
   { title: "Настройки", url: "/settings", icon: Settings },
 ]

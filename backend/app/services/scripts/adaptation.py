@@ -224,7 +224,7 @@ async def generate_adaptations_for_trend(
         ADAPTATION_SCHEMA,
         system_prompt=SYSTEM_PROMPT,
         temperature=0.85,
-        max_tokens=2500
+        max_tokens=4000
     )
 
     ideas = response_data.get("ideas", [])

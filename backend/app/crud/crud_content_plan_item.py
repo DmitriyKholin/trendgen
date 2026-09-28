@@ -152,3 +152,140 @@ async def delete_content_plan_item(
 ) -> None:
     await db.delete(db_obj)
     await db.commit()
+
+
+# ─────────────────────────────────────────────────────────────
+# Ф10.1-b: автопостинг из контент-плана
+# ─────────────────────────────────────────────────────────────
+
+async def set_scheduled(
+    db: AsyncSession,
+    db_obj: ContentPlanItem,
+    *,
+    scheduled_at: datetime,
+    publish_target_id: int,
+    platform: Optional[str] = None,
+    media_asset_id: Optional[int] = None,
+    publish_extra: Optional[dict] = None,
+) -> ContentPlanItem:
+    """
+    Поставить пункт в очередь на автопубликацию.
+    Переводит статус в `scheduled`, фиксирует время, канал, медиа и extra.
+    Сбрасывает прошлую ошибку/связь с job (перепланирование).
+
+    Фаза 4: publish_extra (privacy/tags/hashtags/…) сохраняется в пункт и
+    позже пробрасывается диспетчером в PublishJob.extra как есть.
+
+    Ф6: если передан `platform` — пункт «переезжает» на неё (диспетчер читает
+    item.platform, поэтому держим её консистентной с выбранным таргетом).
+    """
+    db_obj.status = ContentPlanStatus.scheduled
+    db_obj.scheduled_at = scheduled_at
+    db_obj.publish_target_id = publish_target_id
+    if platform:
+        db_obj.platform = platform
+    if media_asset_id is not None:
+        db_obj.media_asset_id = media_asset_id
+    if publish_extra is not None:
+        db_obj.publish_extra = publish_extra
+    db_obj.publish_error = None
+    db_obj.publish_job_id = None
+    db.add(db_obj)
+    await db.commit()
+    await db.refresh(db_obj)
+    return db_obj
+
+
+async def cancel_scheduled(
+    db: AsyncSession,
+    db_obj: ContentPlanItem,
+    *,
+    to_status: ContentPlanStatus = ContentPlanStatus.ready_to_publish,
+) -> ContentPlanItem:
+    """
+    Отменить запланированную публикацию (пока не ушла в работу).
+    Очищает scheduled_at и возвращает в рабочий статус.
+    """
+    db_obj.status = to_status
+    db_obj.scheduled_at = None
+    db.add(db_obj)
+    await db.commit()
+    await db.refresh(db_obj)
+    return db_obj
+
+
+async def list_due_for_publish(
+    db: AsyncSession,
+    *,
+    now: Optional[datetime] = None,
+    limit: int = 50,
+) -> List[ContentPlanItem]:
+    """
+    Пункты, готовые к автопубликации (для диспетчера):
+    статус = scheduled И scheduled_at <= now.
+    Кросс-воркспейсный запрос — вызывается фоновым воркером.
+    """
+    moment = now or datetime.now(timezone.utc)
+    result = await db.execute(
+        select(ContentPlanItem)
+        .where(
+            and_(
+                ContentPlanItem.status == ContentPlanStatus.scheduled,
+                ContentPlanItem.scheduled_at.is_not(None),
+                ContentPlanItem.scheduled_at <= moment,
+            )
+        )
+        .order_by(ContentPlanItem.scheduled_at.asc())
+        .limit(limit)
+    )
+    return list(result.scalars().all())
+
+
+async def mark_publishing(
+    db: AsyncSession,
+    db_obj: ContentPlanItem,
+    *,
+    publish_job_id: int,
+) -> ContentPlanItem:
+    """Пункт взят в работу: статус publishing + связь с job."""
+    db_obj.status = ContentPlanStatus.publishing
+    db_obj.publish_job_id = publish_job_id
+    db_obj.publish_error = None
+    db.add(db_obj)
+    await db.commit()
+    await db.refresh(db_obj)
+    return db_obj
+
+
+async def mark_published(
+    db: AsyncSession,
+    db_obj: ContentPlanItem,
+    *,
+    published_url: Optional[str] = None,
+) -> ContentPlanItem:
+    """Успешная публикация: статус published + url + published_at."""
+    db_obj.status = ContentPlanStatus.published
+    if published_url is not None:
+        db_obj.published_url = published_url
+    if db_obj.published_at is None:
+        db_obj.published_at = datetime.now(timezone.utc)
+    db_obj.publish_error = None
+    db.add(db_obj)
+    await db.commit()
+    await db.refresh(db_obj)
+    return db_obj
+
+
+async def mark_publish_failed(
+    db: AsyncSession,
+    db_obj: ContentPlanItem,
+    *,
+    error: str,
+) -> ContentPlanItem:
+    """Публикация упала: статус publish_failed + текст ошибки."""
+    db_obj.status = ContentPlanStatus.publish_failed
+    db_obj.publish_error = (error or "")[:2000]
+    db.add(db_obj)
+    await db.commit()
+    await db.refresh(db_obj)
+    return db_obj

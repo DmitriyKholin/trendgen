@@ -109,3 +109,13 @@ browser/config/
 !.env.example
 !backend/.env.example
 *.backup-*
+
+# ---------- Музыкальные ассеты (360MB, переносятся отдельно при деплое) ----------
+backend/assets/music/
+assets/music/
+
+# ---------- Любые .bak с датой/суффиксом ----------
+*.bak*
+
+# ---------- Папка бэкапов ----------
+_backups/

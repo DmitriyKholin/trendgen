@@ -128,3 +128,42 @@ class InstagramBenchmarksResponse(BaseModel):
     follower_growth_note: Optional[str] = None
 
     message: str = "ok"
+
+# ---- Шаг 2.4: Hashtag Search ----
+
+class HashtagMediaItem(BaseModel):
+    ig_media_id: str
+    caption: Optional[str] = None
+    media_type: Optional[str] = None
+    permalink: Optional[str] = None
+    media_url: Optional[str] = None
+    like_count: Optional[int] = None
+    comments_count: Optional[int] = None
+    published_at: Optional[datetime] = None
+
+
+class HashtagLimitInfo(BaseModel):
+    """Состояние лимита Meta: 30 уникальных хэштегов / 7 дней на IG-user."""
+    limit: int = 30
+    used: int = 0
+    remaining: int = 30
+    window_days: int = 7
+    reset_at: Optional[int] = None  # unix-ts освобождения ближайшего слота
+
+
+class HashtagSearchResponse(BaseModel):
+    hashtag: str
+    hashtag_id: Optional[str] = None
+    edge: str = "top_media"
+    items: List[HashtagMediaItem] = []
+    paging_after: Optional[str] = None
+    was_cached_tag: bool = False  # тег уже был в окне -> квота не потрачена
+    limit_info: Optional[HashtagLimitInfo] = None
+    message: str = "ok"
+
+
+class HashtagLimitResponse(BaseModel):
+    """Ответ отдельного эндпоинта статуса лимита."""
+    account_id: int
+    ig_user_id: str
+    limit_info: HashtagLimitInfo

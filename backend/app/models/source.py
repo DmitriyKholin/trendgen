@@ -85,6 +85,14 @@ class Source(Base):
         cascade="all, delete-orphan",
     )
 
+    # Ролики, подтянутые из этого источника.
+    # passive_deletes=True — фактический SET NULL делает БД (ondelete="SET NULL" в FK).
+    trend_items = relationship(
+        "TrendItem",
+        back_populates="source",
+        passive_deletes=True,
+    )
+
 
 class SourceAccount(Base):
     """Привязка источника к конкретному аккаунту/учётке платформы.
@@ -153,6 +161,16 @@ class SourceSchedule(Base):
     cron = Column(String(120), nullable=True)
 
     is_enabled = Column(Boolean, default=True, nullable=False)
+
+    # Приоритет постановки в очередь (меньше = раньше)
+    priority = Column(Integer, default=100, server_default="100", nullable=False)
+
+    # Счётчик подряд идущих ошибок и лимит до авто-паузы
+    error_count = Column(Integer, default=0, server_default="0", nullable=False)
+    max_errors = Column(Integer, default=5, server_default="5", nullable=False)
+
+    # Максимальная случайная задержка (сек) при постановке задачи в очередь
+    jitter_seconds = Column(Integer, default=60, server_default="60", nullable=False)
 
     next_run_at = Column(DateTime(timezone=True), nullable=True)
     last_run_at = Column(DateTime(timezone=True), nullable=True)

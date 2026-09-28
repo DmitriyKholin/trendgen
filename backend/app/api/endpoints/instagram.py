@@ -15,11 +15,15 @@ from app.schemas.instagram import (
     InstagramSyncEnqueueResponse,
     InstagramSyncStatusResponse,
     InstagramBenchmarksResponse,
+    HashtagSearchResponse,
+    HashtagLimitInfo,
+    HashtagLimitResponse,
 )
 from app.services.instagram import oauth as ig_oauth
 from app.core.worker import sync_instagram_media_task
 # Импорт нашего нового сервиса-загрузчика
 from app.services.instagram.downloader import get_instagram_video_details
+from app.services.instagram.media import search_hashtag_top_media
 
 router = APIRouter()
 
@@ -415,8 +419,10 @@ async def get_download_info(
     current_user=Depends(get_current_user),
 ):
     """
-    Эндпоинт для трендвотчинга. 
-    Принимает любую публичную ссылку на Reel и возвращает данные через RapidAPI.
+    Эндпоинт для трендвотчинга.
+    Принимает публичную ссылку на Reel и возвращает данные RapidAPI
+    ТОЛЬКО для скачивания видео (прямая ссылка на файл).
+    Метрики отсюда НЕ берутся — они идут из RSS/официальных API.
     """
     try:
         data = await get_instagram_video_details(request.url)
@@ -425,3 +431,113 @@ async def get_download_info(
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail="Внутренняя ошибка сервера")
+
+# ---------- Шаг 2.4: Instagram Hashtag Search ----------
+
+@router.get(
+    "/accounts/{account_id}/hashtag-limit",
+    response_model=HashtagLimitResponse,
+)
+async def hashtag_limit_status(
+    account_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    """Текущее состояние лимита хэштегов (30 уникальных / 7 дней)."""
+    account = await crud_instagram_account.get_by_id(db, account_id)
+    if not account or not account.is_active:
+        raise HTTPException(status_code=404, detail="Аккаунт не найден или отключён")
+    await _ensure_workspace_access(db, account.workspace_id, current_user.id)
+
+    status_obj = await ig_hashtag_limit.get_status(account.ig_user_id)
+    return HashtagLimitResponse(
+        account_id=account_id,
+        ig_user_id=account.ig_user_id,
+        limit_info=HashtagLimitInfo(**status_obj.as_dict()),
+    )
+
+
+@router.get(
+    "/accounts/{account_id}/hashtag-search",
+    response_model=HashtagSearchResponse,
+)
+async def hashtag_search(
+    account_id: int,
+    hashtag: str = Query(..., min_length=1, description="Имя хэштега (без #)"),
+    edge: str = Query("top_media", description="top_media | recent_media"),
+    limit: int = Query(25, ge=1, le=50),
+    after: str | None = Query(None, description="Курсор пагинации"),
+    db: AsyncSession = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    """
+    Легальный поиск топ/свежих медиа по хэштегу через свой IG Business-аккаунт.
+    Meta лимит: 30 уникальных хэштегов на 7 дней на пользователя.
+    Повтор того же тега (в окне 7 дней) квоту НЕ тратит.
+    Пагинация (after) по уже известному тегу — тоже квоту не тратит.
+    """
+    account = await crud_instagram_account.get_by_id(db, account_id)
+    if not account or not account.is_active:
+        raise HTTPException(status_code=404, detail="Аккаунт не найден или отключён")
+    await _ensure_workspace_access(db, account.workspace_id, current_user.id)
+
+    if edge not in ("top_media", "recent_media"):
+        edge = "top_media"
+
+    tag_norm = (hashtag or "").strip().lstrip("#").lower()
+    if not tag_norm:
+        raise HTTPException(status_code=400, detail="Пустой хэштег")
+
+    # 1) проверка лимита ДО обращения к Graph API
+    allowed, pre_status = await ig_hashtag_limit.check_allowed(
+        account.ig_user_id, tag_norm
+    )
+    was_cached = await ig_hashtag_limit.is_known_tag(account.ig_user_id, tag_norm)
+
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail=(
+                f"Лимит Instagram исчерпан: {pre_status.used}/{pre_status.limit} "
+                f"уникальных хэштегов за {pre_status.window_days} дней. "
+                "Повторяйте уже искомые теги или подождите освобождения слота."
+            ),
+        )
+
+    # 2) сам запрос в Graph API
+    try:
+        result = await search_hashtag_top_media(
+            account,
+            hashtag=tag_norm,
+            edge=edge,
+            limit=limit,
+            after=after,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Ошибка Instagram Graph API: {str(e)[:300]}",
+        )
+
+    # 3) регистрируем тег в окне ТОЛЬКО если Graph реально его нашёл и это новый тег
+    if result.get("hashtag_id") and not was_cached:
+        limit_status = await ig_hashtag_limit.register_tag(
+            account.ig_user_id, tag_norm
+        )
+    else:
+        limit_status = pre_status
+
+    msg = "ok"
+    if not result.get("hashtag_id"):
+        msg = f"Хэштег #{result.get('hashtag')} не найден в Instagram"
+    elif not result.get("items"):
+        msg = "Медиа по хэштегу не найдено"
+
+    return HashtagSearchResponse(
+        **result,
+        was_cached_tag=was_cached,
+        limit_info=HashtagLimitInfo(**limit_status.as_dict()),
+        message=msg,
+    )

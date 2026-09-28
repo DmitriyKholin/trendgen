@@ -10,6 +10,7 @@ from sqlalchemy import (
     Enum,
     func,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import relationship
 
 from app.db.database import Base
@@ -29,6 +30,10 @@ class ContentPlanStatus(str, enum.Enum):
     ready_to_publish = "ready_to_publish"
     published = "published"
     analyzed = "analyzed"
+    # --- автопостинг (Ф10.1-b): новые значения ТОЛЬКО в конец ---
+    scheduled = "scheduled"
+    publishing = "publishing"
+    publish_failed = "publish_failed"
 
 
 class ContentPlanItem(Base):
@@ -79,6 +84,28 @@ class ContentPlanItem(Base):
     published_url = Column(String(2048), nullable=True)
     published_at = Column(DateTime(timezone=True), nullable=True, index=True)
 
+    # --- автопостинг (Ф10.1-b): все поля nullable — старые записи не ломаются ---
+    media_asset_id = Column(
+        Integer,
+        ForeignKey("media_assets.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    scheduled_at = Column(DateTime(timezone=True), nullable=True, index=True)
+    # полиморфная ссылка на аккаунт/канал (id из telegram_targets / youtube_accounts / instagram_accounts).
+    # без FK — таблицы аккаунтов разные для платформ; валидация в CRUD/endpoint по platform.
+    publish_target_id = Column(Integer, nullable=True)
+    publish_error = Column(Text, nullable=True)
+    publish_job_id = Column(
+        Integer,
+        ForeignKey("publish_jobs.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    # --- Фаза 4 (диспетчер мультиплатформа): доп. настройки постинга ---
+    # privacy_status / tags / hashtags / share_to_feed / is_short и т.п.
+    # Пробрасывается в PublishJob.extra диспетчером как есть.
+    publish_extra = Column(JSONB, nullable=True)
+
     created_at = Column(
         DateTime(timezone=True),
         server_default=func.now(),
@@ -102,3 +129,5 @@ class ContentPlanItem(Base):
         "User",
         foreign_keys=[responsible_user_id],
     )
+    # --- автопостинг (Ф10.1-b) ---
+    media_asset = relationship("MediaAsset", foreign_keys=[media_asset_id])

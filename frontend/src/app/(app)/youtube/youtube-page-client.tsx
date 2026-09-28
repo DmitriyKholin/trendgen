@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import { apiClient } from "@/lib/api";
+import { getWorkspaceId } from "@/lib/workspace";
 import { Button } from "@/components/ui/button";
 import {
   MonitorPlay,
@@ -142,7 +143,8 @@ export function YoutubePageClient() {
     setLoading(true);
     setError(null);
     try {
-      const res = await apiClient.get<YtAccount[]>("/youtube/accounts");
+      const wid = getWorkspaceId();
+      const res = await apiClient.get<YtAccount[]>(`/youtube/accounts?workspace_id=${wid}`);
       const list = Array.isArray(res.data) ? res.data : [];
       setAccounts(list);
       if (list.length && selectedAccountId == null) {
@@ -185,7 +187,8 @@ export function YoutubePageClient() {
     setConnecting(true);
     setError(null);
     try {
-      const res = await apiClient.get<{ authorize_url: string }>("/youtube/oauth/start");
+      const wid = getWorkspaceId();
+      const res = await apiClient.get<{ authorize_url: string }>(`/youtube/oauth/start?workspace_id=${wid}`);
       if (!res.data?.authorize_url) throw new Error("API не вернул URL");
       window.location.href = res.data.authorize_url;
     } catch (e: any) {

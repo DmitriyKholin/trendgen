@@ -8,19 +8,32 @@ from sqlalchemy.future import select
 from app.api.auth import get_current_user
 from app.crud import crud_content_plan_item
 from app.crud.crud_generated_script import get_generated_script
+from app.services.publishing import targets as publish_targets
 from app.db.database import get_db
 from app.models.content_plan_item import ContentPlanItem, ContentPlanStatus
 from app.models.workspace import WorkspaceMember
 from app.schemas.content_plan_item import (
+    CancelScheduleRequest,
     ContentPlanItemCreate,
     ContentPlanItemFromScriptRequest,
     ContentPlanItemListResponse,
     ContentPlanItemResponse,
     ContentPlanItemStatusUpdate,
     ContentPlanItemUpdate,
+    SchedulePublishRequest,
 )
 
 router = APIRouter()
+
+
+# Статусы, из которых разрешено ставить в очередь на публикацию.
+_SCHEDULABLE_STATUSES = {
+    ContentPlanStatus.ready_to_publish,
+    ContentPlanStatus.publish_failed,
+    ContentPlanStatus.scheduled,  # перепланирование времени
+}
+# Платформы с реальным publisher (пока только telegram; инста/ютуб — задел на будущее).
+_SUPPORTED_AUTOPUBLISH_PLATFORMS = {"telegram", "youtube", "instagram"}
 
 
 async def _ensure_workspace_access(
@@ -170,6 +183,105 @@ async def change_status(
     await _ensure_workspace_access(db, item.workspace_id, current_user.id)
     return await crud_content_plan_item.set_content_plan_status(
         db, item, body.status
+    )
+
+
+@router.post(
+    "/{item_id}/schedule-publish",
+    response_model=ContentPlanItemResponse,
+)
+async def schedule_publish(
+    item_id: int,
+    body: SchedulePublishRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    """Ф10.1: поставить пункт в очередь на автопубликацию (status=scheduled)."""
+    item = await _get_item_or_404(db, item_id)
+    await _ensure_workspace_access(db, item.workspace_id, current_user.id)
+
+    # Ф6: платформу можно переопределить из body (мультиплатформенное
+    # планирование). Если не передана — берём текущую платформу пункта.
+    platform = ((body.platform or item.platform) or "").strip().lower()
+    if platform not in _SUPPORTED_AUTOPUBLISH_PLATFORMS:
+        raise HTTPException(
+            status_code=501,
+            detail=(
+                f"Автопубликация в '{item.platform}' пока не поддержана "
+                f"(доступно: {', '.join(sorted(_SUPPORTED_AUTOPUBLISH_PLATFORMS))})"
+            ),
+        )
+
+    if item.status not in _SCHEDULABLE_STATUSES:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"Нельзя запланировать из статуса '{item.status.value}'. "
+                f"Допустимо: {', '.join(s.value for s in _SCHEDULABLE_STATUSES)}"
+            ),
+        )
+
+    # Фаза 4: мгновенная валидация ещё на этапе планирования,
+    # чтобы юзер узнал об ошибке сразу в UI, а не через 2 мин в publish_failed.
+
+    # медиа — итоговое (из body приоритетнее, иначе то, что уже на пункте)
+    effective_media_id = body.media_asset_id or item.media_asset_id
+    if publish_targets.requires_media(platform) and not effective_media_id:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Для '{platform}' обязателен медиафайл (media_asset_id): "
+                f"публикация без видео невозможна"
+            ),
+        )
+
+    # таргет: существует / активен / принадлежит этому воркспейсу
+    try:
+        await publish_targets.validate_target(
+            db,
+            platform=platform,
+            target_id=body.publish_target_id,
+            workspace_id=item.workspace_id,
+        )
+    except publish_targets.TargetError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    return await crud_content_plan_item.set_scheduled(
+        db,
+        item,
+        scheduled_at=body.scheduled_at,
+        publish_target_id=body.publish_target_id,
+        platform=platform,
+        media_asset_id=body.media_asset_id,
+        publish_extra=body.publish_extra,
+    )
+
+
+@router.post(
+    "/{item_id}/cancel-schedule",
+    response_model=ContentPlanItemResponse,
+)
+async def cancel_schedule(
+    item_id: int,
+    body: CancelScheduleRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    """Ф10.1: отменить запланированную публикацию (пока не ушла в работу)."""
+    item = await _get_item_or_404(db, item_id)
+    await _ensure_workspace_access(db, item.workspace_id, current_user.id)
+
+    if item.status != ContentPlanStatus.scheduled:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"Отменить можно только из статуса 'scheduled' "
+                f"(сейчас '{item.status.value}')"
+            ),
+        )
+
+    return await crud_content_plan_item.cancel_scheduled(
+        db, item, to_status=body.to_status
     )
 
 

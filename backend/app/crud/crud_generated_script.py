@@ -176,3 +176,51 @@ async def delete_generated_script(
 ) -> None:
     await db.delete(db_obj)
     await db.commit()
+
+async def create_faceless_script(
+    db: AsyncSession,
+    *,
+    workspace_id: int,
+    title: str,
+    script_text: str,
+    hook: Optional[str] = None,
+    cta: Optional[str] = None,
+    caption: Optional[str] = None,
+    hashtags: Optional[List[str]] = None,
+    shot_list: Optional[List[dict]] = None,
+    estimated_duration: Optional[float] = None,
+    status: str = "draft",
+) -> GeneratedScript:
+    """
+    Создать faceless-скрипт (Ветка 2, AI-Фабрика).
+
+    Отличия от Ветки 1:
+      - trend_item_id = NULL (тема не из тренда, а из ручного ввода / RSS);
+      - script_type = 'faceless', folder = 'faceless';
+      - НЕ добавляется в trend.generated_scripts, поэтому cascade
+        delete-orphan на TrendItem его не затрагивает.
+
+    shot_list здесь используем как список СЦЕН faceless-раскадровки
+    (text + background_query), совместимо с JSON-колонкой shot_list.
+    """
+    db_obj = GeneratedScript(
+        workspace_id=workspace_id,
+        trend_item_id=None,
+        viral_analysis_id=None,
+        adaptation_idea_id=None,
+        title=title[:500],
+        script_type="faceless",
+        folder="faceless",
+        hook=hook,
+        script_text=script_text,
+        cta=cta,
+        caption=caption,
+        hashtags=hashtags,
+        shot_list=shot_list,
+        estimated_duration=estimated_duration,
+        status=status,
+    )
+    db.add(db_obj)
+    await db.commit()
+    await db.refresh(db_obj)
+    return db_obj

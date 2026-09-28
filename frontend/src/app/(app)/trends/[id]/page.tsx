@@ -74,11 +74,19 @@ export default function TrendDetailPage() {
     trend.media_assets?.find((m: any) => m.file_type === "video") ||
     trend.media_assets?.[0];
   const transcript = trend.transcripts?.[0];
+  const mediaAvailable = mainMedia ? mainMedia.is_available !== false : false;
 
   const hasStats =
     Number(trend.views || 0) > 0 ||
     Number(trend.likes || 0) > 0 ||
     Number(trend.comments || 0) > 0;
+
+  const authorLabel =
+    trend.author_username && trend.author_username !== "неизвестно"
+      ? trend.author_username
+      : "Неизвестный автор";
+
+  const score = Number(trend.trend_score || 0);
 
   return (
     <div className="p-8 max-w-7xl mx-auto space-y-6">
@@ -101,9 +109,7 @@ export default function TrendDetailPage() {
               </span>
             )}
           </div>
-          <h1 className="text-2xl font-bold">
-            {trend.author_username || "Неизвестный автор"}
-          </h1>
+          <h1 className="text-2xl font-bold">{authorLabel}</h1>
           <a
             href={trend.url}
             target="_blank"
@@ -115,7 +121,12 @@ export default function TrendDetailPage() {
         </div>
 
         <div className="text-right">
-          <div className="text-3xl font-black text-primary">{trend.trend_score}</div>
+          <div
+            className="text-3xl font-black text-primary cursor-help"
+            title="Оценка вовлечённости ролика. Чем выше — тем сильнее реакция аудитории относительно охвата и автора. Значения сопоставимы внутри одной платформы."
+          >
+            {score.toFixed(1)}
+          </div>
           <div className="text-xs text-muted-foreground uppercase tracking-widest font-semibold">
             Trend Score
           </div>
@@ -125,7 +136,7 @@ export default function TrendDetailPage() {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
         {/* Левая колонка: только видео + окно загрузки/ссылки */}
         <div className="space-y-6">
-          {mainMedia && mainMedia.file_type === "video" && mainMedia.url && (
+          {mainMedia && mainMedia.file_type === "video" && mainMedia.url && mediaAvailable && (
             <div className="bg-card rounded-xl border overflow-hidden shadow-sm aspect-video bg-black flex items-center justify-center">
               <video
                 src={`${apiClient.defaults.baseURL}${mainMedia.url}`}
@@ -138,11 +149,12 @@ export default function TrendDetailPage() {
           <MediaUpload
             trendId={String(trendId)}
             mediaUrl={mainMedia ? `${apiClient.defaults.baseURL}${mainMedia.url}` : undefined}
+            isAvailable={mediaAvailable}
             onUploaded={() => refetch()}
           />
         </div>
 
-        {/* Правая колонка: Статистика + Транскрибация (вкладка "В кадре" по умолчанию) */}
+        {/* Правая колонка: Статистика + Транскрибация */}
         <div className="space-y-6">
           {(hasStats || trend.caption) && (
             <div className="bg-card p-6 rounded-xl border shadow-sm">
@@ -209,7 +221,7 @@ export default function TrendDetailPage() {
       {/* Разбор вирусности */}
       <ViralAnalysisCard trendId={String(trendId)} />
 
-      {/* ЕДИНСТВЕННЫЙ БЛОК НАСТРОЕК (Адаптации и Сценарии) */}
+      {/* Адаптации и Сценарии */}
       <ScriptsSection trendId={String(trendId)} />
     </div>
   );

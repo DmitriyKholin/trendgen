@@ -18,6 +18,7 @@ class MediaAsset(Base):
     size_bytes = Column(BigInteger, nullable=False) # BigInteger, так как видео весят много
     
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    file_deleted_at = Column(DateTime(timezone=True), nullable=True)
 
     # Связи
     workspace = relationship("Workspace", back_populates="media_assets")

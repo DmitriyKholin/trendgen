@@ -25,10 +25,12 @@ class GeneratedScript(Base):
         nullable=False,
         index=True,
     )
+    # NULLABLE: faceless-скрипты (Ветка 2, Режим A) не привязаны к тренду.
+    # Ветка 1 всегда передаёт trend_item_id — её поведение не меняется.
     trend_item_id = Column(
         Integer,
         ForeignKey("trend_items.id", ondelete="CASCADE"),
-        nullable=False,
+        nullable=True,
         index=True,
     )
     viral_analysis_id = Column(
@@ -37,8 +39,8 @@ class GeneratedScript(Base):
         nullable=True,
         index=True,
     )
-    
-    # НОВОЕ: Связь с идеей адаптации
+
+    # Связь с идеей адаптации
     adaptation_idea_id = Column(
         Integer,
         ForeignKey("adaptation_ideas.id", ondelete="SET NULL"),
@@ -58,12 +60,12 @@ class GeneratedScript(Base):
     estimated_duration = Column(Float, nullable=True)
 
     status = Column(String(50), default="draft", nullable=False, index=True)
-    
-    # НОВОЕ: добавили cartoon. Варианты: live | ai | cartoon
+
+    # Варианты: live | ai | cartoon | faceless (Ветка 2)
     script_type = Column(String(20), default="live", nullable=False, index=True)
-    
-    # НОВОЕ: Папка для хранения
-    folder = Column(String(50), default="live_video", nullable=False, index=True) # live_video, ai_video, cartoon
+
+    # Папка: live_video, ai_video, cartoon, faceless
+    folder = Column(String(50), default="live_video", nullable=False, index=True)
 
     instagram_media_id = Column(
         Integer,
@@ -92,8 +94,7 @@ class GeneratedScript(Base):
         "ViralAnalysis",
         back_populates="generated_scripts",
     )
-    
-    # НОВОЕ: Связь
+
     adaptation_idea = relationship(
         "AdaptationIdea",
         back_populates="generated_scripts",

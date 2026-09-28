@@ -93,4 +93,17 @@ class LocalStorageBackend(StorageBackend):
     async def get_url(self, file_path: str) -> str:
         return f"/files/{file_path}"
 
+    def get_public_url(self, file_path: str) -> str:
+        """Ф3.1: абсолютный HTTPS-URL медиа для ВНЕШНИХ потребителей (IG Graph API).
+
+        file_path — относительный storage_path, напр. 'renders/1/xxx.mp4'.
+        Отдаётся через nginx location /media/ (alias на uploads/, read-only, только renders/).
+        База берётся из PUBLIC_MEDIA_BASE_URL, иначе PUBLIC_BASE_URL + '/media'.
+        """
+        base = os.getenv("PUBLIC_MEDIA_BASE_URL")
+        if not base:
+            root = os.getenv("PUBLIC_BASE_URL", "").rstrip("/")
+            base = f"{root}/media"
+        return f"{base.rstrip('/')}/{file_path.lstrip('/')}"
+
 storage_service: StorageBackend = LocalStorageBackend(base_dir="uploads")

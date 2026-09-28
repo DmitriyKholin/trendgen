@@ -7,14 +7,14 @@ import {
   startOfWeek, endOfWeek, isSameMonth, isSameDay, addDays, parseISO
 } from 'date-fns';
 import { ru } from 'date-fns/locale';
-import { ChevronLeft, ChevronRight, Plus, Camera, Play, Send, Video } from 'lucide-react';
-import { contentPlanApi, ContentPlanStatus } from '@/lib/api/content-plan';
+import { ChevronLeft, ChevronRight, Plus, Camera, Play, Send, Video, ExternalLink } from 'lucide-react';
+import { contentPlanApi, ContentPlanStatus, ContentPlanItem } from '@/lib/api/content-plan';
 
 // Импорт UI и формы
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { AddContentPlanForm } from '@/components/forms/add-content-plan-form';
 import { getWorkspaceId } from '@/lib/workspace';
-
+import { PublishActionSheet } from '@/components/publish/publish-action-sheet';
 
 const statusColors: Record<ContentPlanStatus, string> = {
   idea: 'bg-gray-100 text-gray-700',
@@ -25,6 +25,9 @@ const statusColors: Record<ContentPlanStatus, string> = {
   ready_to_publish: 'bg-cyan-100 text-cyan-800',
   published: 'bg-green-100 text-green-800',
   analyzed: 'bg-emerald-100 text-emerald-800',
+  scheduled: 'bg-indigo-100 text-indigo-800 ring-1 ring-indigo-300',
+  publishing: 'bg-fuchsia-100 text-fuchsia-800 animate-pulse ring-1 ring-fuchsia-300',
+  publish_failed: 'bg-red-100 text-red-800 ring-1 ring-red-300',
 };
 
 const PlatformIcon = ({ platform, className = "w-3 h-3" }: { platform: string, className?: string }) => {
@@ -41,9 +44,12 @@ export default function ContentPlanPage() {
   const [currentDate, setCurrentDate] = useState(new Date());
   const [view, setView] = useState<'month' | 'week' | 'day'>('month');
   
-  // Состояние модалки (Sheet)
+  // Состояние модалки создания
   const [isAddSheetOpen, setIsAddSheetOpen] = useState(false);
   const [selectedDateForNew, setSelectedDateForNew] = useState<Date | null>(null);
+
+  // Состояние модалки публикации
+  const [selectedItemForPublish, setSelectedItemForPublish] = useState<ContentPlanItem | null>(null);
 
   const monthStart = startOfMonth(currentDate);
   const monthEnd = endOfMonth(monthStart);
@@ -157,14 +163,45 @@ export default function ContentPlanPage() {
                   {dayItems.map(item => (
                     <div 
                       key={item.id} 
-                      onClick={(e) => e.stopPropagation()} // чтобы не открывать создание при клике на элемент
-                      className={`text-xs px-2 py-1.5 rounded-md flex flex-col gap-1 hover:opacity-80 transition-opacity ${statusColors[item.status]}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        // ОТКРЫВАЕМ ПАНЕЛЬ ПУБЛИКАЦИИ
+                        setSelectedItemForPublish(item);
+                      }}
+                      className={`text-xs px-2 py-1.5 rounded-md flex flex-col gap-1 hover:opacity-80 transition-opacity ${statusColors[item.status] || 'bg-gray-100 text-gray-700'}`}
                       title={item.title}
                     >
                       <div className="flex items-center justify-between">
                         <span className="font-semibold truncate pr-2">{item.title}</span>
                         <PlatformIcon platform={item.platform} className="w-3 h-3 shrink-0 opacity-70" />
                       </div>
+                      {/* Если пост запланирован, выводим время */}
+                      {item.scheduled_at && (
+                        <div className="text-[10px] font-mono opacity-80 mt-0.5">
+                          {format(parseISO(item.scheduled_at), 'HH:mm')}
+                        </div>
+                      )}
+                      {/* Ф6.4: permalink опубликованного поста */}
+                      {item.status === 'published' && item.published_url && (
+                        <a
+                          href={item.published_url}
+                          target="_blank"
+                          rel="noreferrer"
+                          onClick={(e) => e.stopPropagation()}
+                          className="inline-flex items-center gap-0.5 text-[10px] font-medium underline mt-0.5 hover:opacity-70"
+                        >
+                          <ExternalLink className="w-2.5 h-2.5" /> открыть
+                        </a>
+                      )}
+                      {/* Ф6.4: причина ошибки публикации */}
+                      {item.status === 'publish_failed' && item.publish_error && (
+                        <div
+                          className="text-[10px] mt-0.5 truncate"
+                          title={item.publish_error}
+                        >
+                          ⚠ {item.publish_error}
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -186,6 +223,13 @@ export default function ContentPlanPage() {
           />
         </SheetContent>
       </Sheet>
+
+      {/* Side Panel for Scheduling/Publishing */}
+      <PublishActionSheet 
+        item={selectedItemForPublish}
+        isOpen={!!selectedItemForPublish}
+        onClose={() => setSelectedItemForPublish(null)}
+      />
     </div>
   );
 }

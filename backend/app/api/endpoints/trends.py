@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File,
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
+from app.crud import crud_creator_stats
 
 from app.core.worker import transcribe_media_task, download_trend_video_task
 from app.db.database import get_db
@@ -45,12 +46,39 @@ async def _ensure_workspace_access(
         raise HTTPException(status_code=403, detail="Нет доступа к воркспейсу")
 
 
+async def _load_baseline_map(
+    db: AsyncSession, workspace_id: int, items, platform: Optional[str] = None
+) -> dict:
+    """Batch-загрузка creator baseline (avg_views) для набора трендов.
+
+    Возвращает dict {(platform, author_username): avg_views}. Без N+1.
+    Если статы нет — ключа просто не будет (множитель станет None).
+    """
+    baseline_map: dict[tuple[str, str], float] = {}
+    keys = {
+        (t.platform, t.author_username)
+        for t in items
+        if t.platform and t.author_username
+    }
+    if not keys:
+        return baseline_map
+
+    stats_list = await crud_creator_stats.list_by_workspace(
+        db, workspace_id, platform=platform, limit=500
+    )
+    for s in stats_list:
+        baseline_map[(s.platform, s.author_username)] = s.avg_views
+    return baseline_map
+
+
 @router.get("", response_model=TrendItemListResponse)
 async def list_trends(
     workspace_id: int = Query(..., description="ID воркспейса"),
     platform: Optional[str] = Query(None),
     topic: Optional[str] = Query(None, description="Тема из viral analysis"),
     status_filter: Optional[str] = Query(None, alias="status"),
+    source_type: Optional[str] = Query(None, description="точное значение source_type"),
+    source_mode: Optional[str] = Query(None, description="auto (AI выбрал) | manual"),
     score_min: Optional[float] = Query(None, ge=0),
     score_max: Optional[float] = Query(None, le=100),
     date_from: Optional[datetime] = Query(None),
@@ -71,12 +99,26 @@ async def list_trends(
             detail=f"Неизвестный status. Допустимо: {', '.join(TREND_STATUSES)}",
         )
 
+    # source_mode: удобный тумблер ленты.
+    #   auto   -> всё, что НЕ добавлено вручную (ролики из источников = AI выбрал)
+    #   manual -> только вручную добавленные
+    _source_type = source_type
+    _exclude_source_type = None
+    _auto_selected = None
+    if source_mode == "auto":
+        _auto_selected = True          # Вариант Б: только то, что AI сам отобрал и обработал
+    elif source_mode == "manual":
+        _source_type = "manual"        # строго ручные ролики
+
     items, total = await crud_trend_item.list_trend_items(
         db,
         workspace_id=workspace_id,
         platform=platform,
         topic=topic,
         status=status_filter,
+        source_type=_source_type,
+        exclude_source_type=_exclude_source_type,
+        auto_selected=_auto_selected,
         score_min=score_min,
         score_max=score_max,
         date_from=date_from,
@@ -87,8 +129,19 @@ async def list_trends(
         offset=offset,
     )
 
+    # Creator baseline (Шаг 3.2): множитель views vs средних просмотров автора.
+    baseline_map = await _load_baseline_map(db, workspace_id, items, platform=platform)
+
     return TrendItemListResponse(
-        items=[TrendItemListItem(**crud_trend_item.trend_to_list_item(t)) for t in items],
+        items=[
+            TrendItemListItem(
+                **crud_trend_item.trend_to_list_item(
+                    t,
+                    creator_baseline=baseline_map.get((t.platform, t.author_username)),
+                )
+            )
+            for t in items
+        ],
         total=total,
         limit=limit,
         offset=offset,
@@ -230,7 +283,26 @@ async def get_trend_detail(
         raise HTTPException(status_code=404, detail="Тренд не найден")
 
     await _ensure_workspace_access(db, trend.workspace_id, current_user.id)
-    return trend
+
+    # Creator baseline (Шаг 3.2): подтягиваем стату автора и считаем множитель.
+    creator_avg_views = None
+    multiplier = None
+    if trend.platform and trend.author_username:
+        stats = await crud_creator_stats.get_one(
+            db, trend.workspace_id, trend.platform, trend.author_username
+        )
+        if stats:
+            creator_avg_views = stats.avg_views
+            views = trend.views or 0
+            if stats.avg_views and stats.avg_views > 0 and views > 0:
+                multiplier = round(views / stats.avg_views, 1)
+
+    # Возвращаем через from_attributes + докидываем вычисляемые поля.
+    payload = TrendItemDetailResponse.model_validate(trend)
+    payload.trend_score_breakdown = trend.score_breakdown
+    payload.creator_avg_views = creator_avg_views
+    payload.views_vs_creator_baseline = multiplier
+    return payload
 
 
 @router.put("/transcripts/{transcript_id}", response_model=TranscriptResponse)

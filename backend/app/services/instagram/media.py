@@ -99,6 +99,43 @@ async def graph_get(
     return resp.json()
 
 
+async def graph_post(
+    path: str,
+    access_token: str,
+    data: Optional[dict[str, Any]] = None,
+    *,
+    timeout: float = 120.0,
+) -> dict[str, Any]:
+    """POST Graph API. Token в data (form), не логируем полный URL/токен.
+
+    Ф3.2: используется для публикации (создание контейнера, media_publish).
+    Симметричен graph_get по обработке ошибок (GraphAPIError с error.message).
+    """
+    body_data = dict(data or {})
+    body_data["access_token"] = access_token
+    url = path if path.startswith("http") else f"{GRAPH_BASE}/{path.lstrip('/')}"
+
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        resp = await client.post(url, data=body_data)
+
+    if resp.status_code >= 400:
+        try:
+            body = resp.json()
+        except Exception:
+            body = resp.text[:500]
+        err = body.get("error", {}) if isinstance(body, dict) else {}
+        msg = err.get("message") or str(body)[:300]
+        logger.warning(
+            "Graph POST %s -> %s: %s",
+            path.split("?")[0],
+            resp.status_code,
+            msg,
+        )
+        raise GraphAPIError(msg, status_code=resp.status_code, body=body)
+
+    return resp.json()
+
+
 def _parse_ts(value: Optional[str]) -> Optional[datetime]:
     if not value:
         return None
@@ -399,3 +436,139 @@ async def sync_account_media(
     }
     logger.info("✅ IG sync account=%s %s", account.id, result)
     return result
+
+
+# ---------- Шаг 2.4: Hashtag Search (Graph API) ----------
+
+# Поля для медиа хэштега (у хэштег-медиа НЕТ like_count/permalink privacy,
+# но есть comments_count, caption, media_type)
+HASHTAG_MEDIA_FIELDS = (
+    "id,caption,media_type,permalink,media_url,"
+    "comments_count,like_count,timestamp,children{media_url,media_type}"
+)
+
+
+async def search_hashtag_id(
+    *,
+    ig_user_id: str,
+    access_token: str,
+    hashtag: str,
+) -> Optional[str]:
+    """
+    Получить hashtag_id по имени тега.
+    GET /ig_hashtag_search?user_id=...&q=...
+    Meta лимит: 30 уникальных хэштегов / 7 дней на пользователя.
+    """
+    tag = (hashtag or "").strip().lstrip("#")
+    if not tag:
+        raise ValueError("Пустой хэштег")
+
+    data = await graph_get(
+        "ig_hashtag_search",
+        access_token,
+        {"user_id": ig_user_id, "q": tag},
+    )
+    rows = data.get("data") or []
+    if not rows:
+        return None
+    return str(rows[0].get("id")) if rows[0].get("id") else None
+
+
+async def get_hashtag_media(
+    *,
+    ig_user_id: str,
+    access_token: str,
+    hashtag_id: str,
+    edge: str = "top_media",  # top_media | recent_media
+    limit: int = 25,
+    after: Optional[str] = None,
+) -> dict[str, Any]:
+    """
+    Медиа по хэштегу.
+    GET /{hashtag_id}/top_media?user_id=...&fields=...
+    edge: top_media (популярные) | recent_media (свежие за 24ч).
+    """
+    edge = edge if edge in ("top_media", "recent_media") else "top_media"
+    params: dict[str, Any] = {
+        "user_id": ig_user_id,
+        "fields": HASHTAG_MEDIA_FIELDS,
+        "limit": min(max(limit, 1), 50),
+    }
+    if after:
+        params["after"] = after
+    return await graph_get(f"{hashtag_id}/{edge}", access_token, params)
+
+
+def hashtag_media_item_to_dict(item: dict[str, Any]) -> dict[str, Any]:
+    """Graph hashtag media object → нормализованный dict для фронта."""
+    return {
+        "ig_media_id": str(item.get("id") or ""),
+        "caption": item.get("caption"),
+        "media_type": item.get("media_type"),
+        "permalink": item.get("permalink"),
+        "media_url": item.get("media_url"),
+        "like_count": item.get("like_count"),
+        "comments_count": item.get("comments_count"),
+        "published_at": _parse_ts(item.get("timestamp")),
+    }
+
+
+async def search_hashtag_top_media(
+    account: InstagramAccount,
+    *,
+    hashtag: str,
+    edge: str = "top_media",
+    limit: int = 25,
+    after: Optional[str] = None,
+) -> dict[str, Any]:
+    """
+    Полный флоу: hashtag → hashtag_id → media list.
+    Возвращает {hashtag, hashtag_id, edge, items, paging_after}.
+    """
+    token = get_plain_token(account)
+    if not token:
+        raise RuntimeError(f"account {account.id}: empty access_token after decrypt")
+
+    ig_user_id = account.ig_user_id
+    tag = (hashtag or "").strip().lstrip("#")
+
+    logger.info(
+        "🔎 hashtag search account_id=%s ig_user_id=%s tag=%s edge=%s",
+        account.id, ig_user_id, tag, edge,
+    )
+
+    hashtag_id = await search_hashtag_id(
+        ig_user_id=ig_user_id,
+        access_token=token,
+        hashtag=tag,
+    )
+    if not hashtag_id:
+        return {
+            "hashtag": tag,
+            "hashtag_id": None,
+            "edge": edge,
+            "items": [],
+            "paging_after": None,
+        }
+
+    raw = await get_hashtag_media(
+        ig_user_id=ig_user_id,
+        access_token=token,
+        hashtag_id=hashtag_id,
+        edge=edge,
+        limit=limit,
+        after=after,
+    )
+
+    items = [hashtag_media_item_to_dict(x) for x in (raw.get("data") or [])]
+    paging = raw.get("paging") or {}
+    cursors = paging.get("cursors") or {}
+    paging_after = cursors.get("after") if paging.get("next") else None
+
+    return {
+        "hashtag": tag,
+        "hashtag_id": hashtag_id,
+        "edge": edge,
+        "items": items,
+        "paging_after": paging_after,
+    }

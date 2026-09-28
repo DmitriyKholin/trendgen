@@ -8,10 +8,11 @@ import { Loader2, Download, FileAudio, Upload } from "lucide-react";
 type Props = {
   trendId: number | string;
   mediaUrl?: string; // Эта ссылка теперь будет приходить с бэкенда!
+  isAvailable?: boolean; // false = исходник удалён (хранится 24ч)
   onUploaded?: () => void;
 };
 
-export function MediaUpload({ trendId, mediaUrl, onUploaded }: Props) {
+export function MediaUpload({ trendId, mediaUrl, isAvailable = true, onUploaded }: Props) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [ok, setOk] = useState<string | null>(null);
@@ -79,20 +80,47 @@ export function MediaUpload({ trendId, mediaUrl, onUploaded }: Props) {
         </p>
       </div>
 
-      {mediaUrl ? (
-        <div className="flex flex-col sm:flex-row gap-3 pt-4 border-t">
-          <Button variant="outline" className="w-full sm:w-auto" onClick={forceDownload}>
-            <Download className="h-4 w-4 mr-2" />
-            Скачать видео (.mp4)
-          </Button>
-          <Button onClick={triggerTranscription} disabled={loading} className="w-full sm:w-auto bg-primary text-primary-foreground">
-            {loading ? (
-              <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-            ) : (
-              <FileAudio className="h-4 w-4 mr-2" />
-            )}
-            {loading ? "Запускаем..." : "Запустить ИИ-Транскрибацию"}
-          </Button>
+      {mediaUrl && isAvailable ? (
+        <div className="space-y-3 pt-4 border-t">
+          <p className="text-xs text-muted-foreground bg-muted/50 p-3 rounded-md border">
+            ℹ️ Исходный видеофайл хранится на сервере <b>24 часа</b> после загрузки.
+            Если он понадобится позже — скачайте исходник сейчас. Транскрипт и анализ
+            сохраняются навсегда.
+          </p>
+          <div className="flex flex-col sm:flex-row gap-3">
+            <Button variant="outline" className="w-full sm:w-auto" onClick={forceDownload}>
+              <Download className="h-4 w-4 mr-2" />
+              Скачать видео (.mp4)
+            </Button>
+            <Button onClick={triggerTranscription} disabled={loading} className="w-full sm:w-auto bg-primary text-primary-foreground">
+              {loading ? (
+                <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+              ) : (
+                <FileAudio className="h-4 w-4 mr-2" />
+              )}
+              {loading ? "Запускаем..." : "Запустить ИИ-Транскрибацию"}
+            </Button>
+          </div>
+        </div>
+      ) : mediaUrl && !isAvailable ? (
+        <div className="pt-4 border-t space-y-3">
+          <p className="text-sm text-muted-foreground bg-muted/50 p-3 rounded-md border">
+            🗑️ Исходный видеофайл был удалён (хранится 24 часа после загрузки).
+            Транскрипт и анализ по-прежнему доступны. Чтобы снова скачать видео —
+            загрузите файл заново.
+          </p>
+          <div className="flex flex-col sm:flex-row items-center gap-3">
+            <input
+              type="file"
+              accept="video/*,audio/*"
+              onChange={(e) => setFile(e.target.files?.[0] || null)}
+              className="w-full sm:max-w-[250px] cursor-pointer"
+            />
+            <Button className="w-full sm:w-auto" onClick={upload} disabled={loading || !file}>
+              {loading ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <Upload className="h-4 w-4 mr-2" />}
+              Загрузить заново
+            </Button>
+          </div>
         </div>
       ) : (
         <div className="pt-4 border-t space-y-4">

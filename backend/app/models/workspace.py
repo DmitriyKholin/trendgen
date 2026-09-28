@@ -53,6 +53,12 @@ class Workspace(Base):
         back_populates="workspace",
         cascade="all, delete-orphan",
     )
+    settings = relationship(
+        "WorkspaceSettings",
+        back_populates="workspace",
+        uselist=False,
+        cascade="all, delete-orphan",
+    )
 
 class WorkspaceMember(Base):
     __tablename__ = "workspace_members"

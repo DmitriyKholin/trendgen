@@ -12,6 +12,11 @@ from .content_plan_item import ContentPlanItem, ContentPlanStatus
 from app.models.youtube_account import YouTubeAccount
 from .adaptation import AdaptationIdea
 from .source import Source, SourceAccount, SourceSchedule
+from .creator_stats import CreatorStats
+from .workspace_settings import WorkspaceSettings
+from .publish_job import PublishJob
+from .telegram_target import TelegramTarget
+from .video_render_job import VideoRenderJob
 
 __all__ = [
     "User",
@@ -34,4 +39,9 @@ __all__ = [
     "Source",
     "SourceAccount",
     "SourceSchedule",
+    "CreatorStats",
+    "WorkspaceSettings",
+    "PublishJob",
+    "TelegramTarget",
+    "VideoRenderJob",
 ]

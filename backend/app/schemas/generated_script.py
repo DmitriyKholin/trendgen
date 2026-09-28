@@ -32,7 +32,7 @@ class GeneratedScriptBase(BaseModel):
 
 class GeneratedScriptCreate(GeneratedScriptBase):
     workspace_id: int
-    trend_item_id: int
+    trend_item_id: Optional[int] = None
     viral_analysis_id: Optional[int] = None
     adaptation_idea_id: Optional[int] = None # НОВОЕ ПОЛЕ
 

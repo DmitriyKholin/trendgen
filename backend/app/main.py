@@ -16,7 +16,9 @@ from app.api.endpoints.instagram import router as instagram_router
 from app.api.endpoints.browser import router as browser_router
 from app.api.endpoints.content_plan import router as content_plan_router
 from app.api.endpoints.sources import router as sources_router
-from app.api.endpoints import adaptations
+from app.api.endpoints.creators import router as creators_router
+from app.api.endpoints.telegram import router as telegram_router
+from app.api.endpoints import adaptations, video_factory, publish
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -59,12 +61,16 @@ app.include_router(instagram_router, prefix="/instagram", tags=["Instagram"])
 app.include_router(youtube_router, prefix="/youtube", tags=["YouTube"])
 app.include_router(trends_router, prefix="/trends", tags=["Trends"])
 app.include_router(sources_router, prefix="/sources", tags=["Sources"])
+app.include_router(creators_router, prefix="/creators", tags=["Creators"])
 app.include_router(viral_analysis_router, prefix="/trends", tags=["Viral Analysis"])
 app.include_router(scripts_router, prefix="/trends", tags=["Scripts"])
 app.include_router(content_plan_router, prefix="/content-plan", tags=["Content Plan"])
 app.include_router(browser_router, prefix="/browser", tags=["Browser"])
+app.include_router(telegram_router, prefix="/telegram", tags=["Telegram"])
 # Пути внутри файла УЖЕ начинаются с /trends/... → префикс НЕ нужен
 app.include_router(adaptations.router, tags=["adaptations"])
+app.include_router(video_factory.router, prefix="/video", tags=["Video Factory"])
+app.include_router(publish.router, prefix="/publish", tags=["Publishing"])
 
 @app.get("/")
 async def root():
